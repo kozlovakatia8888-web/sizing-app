@@ -1,4 +1,6 @@
-"""Страница «Результаты» — расчёт и таблица + AI-рекомендация"""
+"""Страница «Результаты» — расчёт, таблица и AI-рекомендация."""
+
+import math
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -16,108 +18,344 @@ class ResultsPage(BasePage):
 
         self.title("Результаты подбора")
 
-        # ---------------- КНОПКИ УПРАВЛЕНИЯ ----------------
+        # Кнопки управления
         btn_frame = tk.Frame(self, bg=styles.BG)
         btn_frame.pack(pady=5)
 
-        tk.Button(btn_frame, text="🚀 Выполнить расчёт",
-                  command=self.calculate,
-                  font=styles.FONT_SUBTITLE,
-                  bg=styles.SUCCESS, fg="white", bd=0,
-                  padx=20, pady=5).pack(side="left", padx=10)
+        tk.Button(
+            btn_frame,
+            text="🚀 Выполнить расчёт",
+            command=self.calculate,
+            font=styles.FONT_SUBTITLE,
+            bg=styles.SUCCESS,
+            fg="white",
+            bd=0,
+            padx=20,
+            pady=5,
+        ).pack(side="left", padx=10)
 
-        tk.Button(btn_frame, text="🗑️ Очистить",
-                  command=self._clear_table,
-                  bg=styles.DANGER, fg="white", bd=0,
-                  padx=15, pady=5).pack(side="left", padx=10)
+        tk.Button(
+            btn_frame,
+            text="🗑️ Очистить",
+            command=self._clear_table,
+            bg=styles.DANGER,
+            fg="white",
+            bd=0,
+            padx=15,
+            pady=5,
+        ).pack(side="left", padx=10)
 
-        tk.Button(btn_frame, text="🤖 AI-рекомендация",
-                  command=self._ai_recommend,
-                  bg="#8e44ad", fg="white", bd=0,
-                  padx=15, pady=5).pack(side="left", padx=10)
+        tk.Button(
+            btn_frame,
+            text="🤖 AI-рекомендация",
+            command=self._ai_recommend,
+            bg="#8e44ad",
+            fg="white",
+            bd=0,
+            padx=15,
+            pady=5,
+        ).pack(side="left", padx=10)
 
-        # ---------------- ТАБЛИЦА ----------------
-        columns = ("Модель", "Тип", "Совместимость", "Расход (м³/ч)", "Примечание")
-        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=15)
-        for col, w in zip(columns, (200, 130, 130, 130, 400)):
+        # Таблица результатов
+        columns = (
+            "Модель",
+            "Тип",
+            "Совместимость",
+            "Расход (м³/ч)",
+            "Примечание",
+        )
+
+        self.tree = ttk.Treeview(
+            self,
+            columns=columns,
+            show="headings",
+            height=15,
+        )
+
+        widths = (200, 130, 130, 130, 400)
+
+        for col, width in zip(columns, widths):
             self.tree.heading(col, text=col)
-            self.tree.column(col, width=w, anchor="w")
-        self.tree.pack(pady=10, padx=20, fill="both", expand=True)
+            self.tree.column(col, width=width, anchor="w")
+
+        self.tree.pack(
+            pady=10,
+            padx=20,
+            fill="both",
+            expand=True,
+        )
 
         self.tree.tag_configure("ok", foreground="#1e8449")
         self.tree.tag_configure("limited", foreground="#b9770e")
         self.tree.tag_configure("bad", foreground="#a93226")
 
-        self.tree.bind("<Double-1>", self._show_device_details)
+        self.tree.bind(
+            "<Double-1>",
+            self._show_device_details,
+        )
 
-        # ---------------- ИТОГОВАЯ СТРОКА ----------------
-        self.summary = tk.Label(self, text="", bg=styles.BG, fg=styles.MUTED,
-                                font=styles.FONT_BODY)
+        # Итоговая строка
+        self.summary = tk.Label(
+            self,
+            text="",
+            bg=styles.BG,
+            fg=styles.MUTED,
+            font=styles.FONT_BODY,
+        )
         self.summary.pack(pady=5)
+
+    # ============================================================
+    # ПРОВЕРКА ПАРАМЕТРОВ
+    # ============================================================
+
+    @staticmethod
+    def _show_parameter_errors(params):
+        """Показывает ошибки, возвращённые страницей параметров."""
+        errors = params.get("_errors", [])
+
+        if errors:
+            messagebox.showerror(
+                "Некорректные параметры",
+                "\n".join(str(error) for error in errors),
+            )
+            return True
+
+        return False
+
+    @staticmethod
+    def _is_finite_number(value):
+        """Проверяет, что значение можно считать конечным числом."""
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    def _collect_valid_params(self):
+        """Собирает параметры среды и не допускает ошибочные значения."""
+        fluid_page = self.main.get_page("Fluid")
+        params = fluid_page.collect_process_params()
+
+        if not params:
+            messagebox.showerror(
+                "Ошибка",
+                "Не удалось прочитать параметры. "
+                "Проверьте поля на странице «Жидкость».",
+            )
+            return None
+
+        if self._show_parameter_errors(params):
+            return None
+
+        required = (
+            "flow",
+            "temp",
+            "pressure",
+            "density",
+            "viscosity",
+            "sound_speed",
+            "conductivity",
+            "pipe_outer_mm",
+            "pipe_wall_mm",
+        )
+
+        missing = [
+            key for key in required
+            if key not in params
+        ]
+
+        if missing:
+            messagebox.showerror(
+                "Ошибка",
+                "Не удалось получить все параметры расчёта. "
+                "Проверьте страницу «Жидкость».",
+            )
+            return None
+
+        invalid = [
+            key for key in required
+            if not self._is_finite_number(params[key])
+        ]
+
+        if invalid:
+            messagebox.showerror(
+                "Некорректные параметры",
+                "Все числовые параметры должны быть конечными числами.",
+            )
+            return None
+
+        if params["flow"] <= 0:
+            messagebox.showerror(
+                "Некорректный расход",
+                "Расход должен быть больше нуля.",
+            )
+            return None
+
+        if params["density"] <= 0:
+            messagebox.showerror(
+                "Некорректная плотность",
+                "Плотность должна быть больше нуля.",
+            )
+            return None
+
+        if params["viscosity"] <= 0:
+            messagebox.showerror(
+                "Некорректная вязкость",
+                "Вязкость должна быть больше нуля.",
+            )
+            return None
+
+        if params["temp"] < -273.15:
+            messagebox.showerror(
+                "Некорректная температура",
+                "Температура не может быть ниже абсолютного нуля.",
+            )
+            return None
+
+        if params["pressure"] < 0:
+            messagebox.showerror(
+                "Некорректное давление",
+                "Давление не может быть отрицательным.",
+            )
+            return None
+
+        if params["sound_speed"] < 0:
+            messagebox.showerror(
+                "Некорректная скорость звука",
+                "Скорость звука не может быть отрицательной.",
+            )
+            return None
+
+        if params["conductivity"] < 0:
+            messagebox.showerror(
+                "Некорректная проводимость",
+                "Проводимость не может быть отрицательной.",
+            )
+            return None
+
+        if params["pipe_outer_mm"] < 0 or params["pipe_wall_mm"] < 0:
+            messagebox.showerror(
+                "Некорректная геометрия",
+                "Диаметр трубы и толщина стенки не могут быть отрицательными.",
+            )
+            return None
+
+        if (
+            params["pipe_outer_mm"] > 0
+            and 2 * params["pipe_wall_mm"] >= params["pipe_outer_mm"]
+        ):
+            messagebox.showerror(
+                "Некорректная геометрия",
+                "Толщина стенки должна быть меньше половины наружного диаметра.",
+            )
+            return None
+
+        return params
 
     # ============================================================
     # РАСЧЁТ
     # ============================================================
+
     def calculate(self):
         principle = self.main.context.get("principle") or ""
+
         if not principle:
-            messagebox.showwarning("Не выбран принцип",
-                                   "Выберите принцип измерения на странице «Принцип».")
-            return
-
-        fluid_page = self.main.get_page("Fluid")
-        params = fluid_page.collect_process_params()
-        if not params or params.get("flow", 0) <= 0:
-            messagebox.showerror("Ошибка",
-                                 "Проверьте параметры на странице «Жидкость»: "
-                                 "заполните расход, температуру, давление.")
-            return
-
-        extra_page = self.main.get_page("Extra")
-        safety = extra_page.get_safety_margin()
-        # Проверим, что запасе корректный (0..1 после деления)
-        if not (0 <= safety <= 1):
-            messagebox.showerror(
-                "Ошибка",
-                "Коэффициент запаса должен быть числом от 0 до 100%."
+            messagebox.showwarning(
+                "Не выбран принцип",
+                "Выберите принцип измерения на странице «Принцип».",
             )
             return
+
+        params = self._collect_valid_params()
+
+        if params is None:
+            return
+
+        # Коэффициент запаса проверяем отдельно.
+        extra_page = self.main.get_page("Extra")
+        safety = extra_page.get_safety_margin()
+
+        if safety is None or not self._is_finite_number(safety):
+            messagebox.showerror(
+                "Некорректный коэффициент запаса",
+                "Введите число от 0 до 100 в поле "
+                "«Коэффициент запаса по расходу».",
+            )
+            return
+
+        if not 0 <= safety <= 1:
+            messagebox.showerror(
+                "Некорректный коэффициент запаса",
+                "Коэффициент запаса должен быть от 0 до 100%.",
+            )
+            return
+
         flow = params["flow"] * (1 + safety)
 
-        selected_models = self.main.context.get("device_selection") or set()
+        if not math.isfinite(flow):
+            messagebox.showerror(
+                "Ошибка расчёта",
+                "Расход с учётом запаса не является конечным числом.",
+            )
+            return
+
+        selected_models = (
+            self.main.context.get("device_selection") or set()
+        )
+
         if not selected_models:
-            messagebox.showwarning("Не выбраны устройства",
-                                   "Отметьте хотя бы одну модель на странице «Устройства».")
+            messagebox.showwarning(
+                "Не выбраны устройства",
+                "Отметьте хотя бы одну модель на странице «Устройства».",
+            )
             return
 
         self._clear_table()
         results = []
+
         for model in sorted(selected_models):
             device = self.device_repo.get_by_model(model)
+
             if not device:
                 continue
 
-            status, msg = sizing.check_compatibility(
-                device=device,
-                flow=flow,
-                temp=params["temp"],
-                pressure=params["pressure"],
-                density=params["density"],
-                viscosity=params["viscosity"],
-                sound_speed=params["sound_speed"],
-                conductivity=params["conductivity"],
-                pipe_outer_mm=params["pipe_outer_mm"],
-                pipe_wall_mm=params["pipe_wall_mm"],
-            )
+            try:
+                status, msg = sizing.check_compatibility(
+                    device=device,
+                    flow=flow,
+                    temp=params["temp"],
+                    pressure=params["pressure"],
+                    density=params["density"],
+                    viscosity=params["viscosity"],
+                    sound_speed=params["sound_speed"],
+                    conductivity=params["conductivity"],
+                    pipe_outer_mm=params["pipe_outer_mm"],
+                    pipe_wall_mm=params["pipe_wall_mm"],
+                )
+            except (TypeError, ValueError, OverflowError) as exc:
+                status = sizing.STATUS_LIMITED
+                msg = f"Не удалось выполнить проверку: {exc}"
 
             status_label = sizing.STATUS_LABEL.get(status, status)
-            tag = {"OK": "ok", "Ограниченно": "limited",
-                   "Несовместим": "bad"}.get(status, "")
 
-            self.tree.insert("", tk.END,
-                             values=(model, device.type, status_label,
-                                     f"{flow:.2f}", msg),
-                             tags=(tag,))
+            tag = {
+                sizing.STATUS_OK: "ok",
+                sizing.STATUS_LIMITED: "limited",
+                sizing.STATUS_INCOMPATIBLE: "bad",
+            }.get(status, "")
+
+            self.tree.insert(
+                "",
+                tk.END,
+                values=(
+                    model,
+                    device.type,
+                    status_label,
+                    f"{flow:.2f}",
+                    msg,
+                ),
+                tags=(tag,),
+            )
+
             results.append({
                 "device_model": model,
                 "device_type": device.type,
@@ -131,29 +369,57 @@ class ResultsPage(BasePage):
 
         self.main.context["sizing_results"] = results
 
-        n_ok = sum(1 for r in results if r["status"] == "Совместим")
-        n_lim = sum(1 for r in results if r["status"] == "Ограниченно")
-        n_bad = sum(1 for r in results if r["status"] == "Несовместим")
+        n_ok = sum(
+            1 for result in results
+            if result["status"] == sizing.STATUS_LABEL[sizing.STATUS_OK]
+        )
+        n_limited = sum(
+            1 for result in results
+            if result["status"] == sizing.STATUS_LABEL[sizing.STATUS_LIMITED]
+        )
+        n_bad = sum(
+            1 for result in results
+            if result["status"] == sizing.STATUS_LABEL[sizing.STATUS_INCOMPATIBLE]
+        )
+
+        if not results:
+            self.summary.config(
+                text="Результатов нет: проверьте выбранные модели и каталог приборов."
+            )
+            return
+
         self.summary.config(
-            text=f"Всего: {len(results)} | Совместимо: {n_ok} | "
-                 f"Ограниченно: {n_lim} | Несовместимо: {n_bad}"
+            text=(
+                f"Всего: {len(results)} | "
+                f"Совместимо: {n_ok} | "
+                f"Ограниченно: {n_limited} | "
+                f"Несовместимо: {n_bad}"
+            )
         )
 
     def _clear_table(self):
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        self.summary.config(text="")
+        if self.tree is not None:
+            for item in self.tree.get_children():
+                self.tree.delete(item)
+
+        if hasattr(self, "summary"):
+            self.summary.config(text="")
+
         self.main.context["sizing_results"] = []
 
     # ============================================================
-    # ДЕТАЛИ УСТРОЙСТВА
+    # ПОДРОБНОСТИ О ПРИБОРЕ
     # ============================================================
+
     def _show_device_details(self, _event=None):
-        sel = self.tree.selection()
-        if not sel:
+        selection = self.tree.selection()
+
+        if not selection:
             return
-        model = self.tree.item(sel[0])["values"][0]
+
+        model = self.tree.item(selection[0])["values"][0]
         device = self.device_repo.get_by_model(model)
+
         if not device:
             return
 
@@ -162,8 +428,14 @@ class ResultsPage(BasePage):
         win.geometry("560x480")
         win.configure(bg=styles.BG)
 
-        text = tk.Text(win, wrap="word", font=styles.FONT_MONO,
-                       bg=styles.INPUT_BG, fg=styles.FG, relief="flat")
+        text = tk.Text(
+            win,
+            wrap="word",
+            font=styles.FONT_MONO,
+            bg=styles.INPUT_BG,
+            fg=styles.FG,
+            relief="flat",
+        )
         text.pack(fill="both", expand=True, padx=10, pady=10)
 
         info = [
@@ -171,20 +443,37 @@ class ResultsPage(BasePage):
             f"Тип: {device.type}",
             f"Описание: {device.description}",
             "",
-            f"Диапазон расхода: {device.min_flow:g} – {device.max_flow:g} м³/ч",
-            f"Температура: {device.min_temp:g} – {device.max_temp:g} °C",
+            f"Диапазон расхода: {device.min_flow:g} – "
+            f"{device.max_flow:g} м³/ч",
+            f"Температура: {device.min_temp:g} – "
+            f"{device.max_temp:g} °C",
             f"Макс. давление: {device.max_pressure:g} бар",
             f"Точность: {device.accuracy:g} %",
         ]
+
         if device.min_sound_speed is not None:
-            info.append(f"Скорость звука: {device.min_sound_speed:g} – "
-                        f"{device.max_sound_speed:g} м/с")
+            if device.max_sound_speed is not None:
+                info.append(
+                    f"Скорость звука: {device.min_sound_speed:g} – "
+                    f"{device.max_sound_speed:g} м/с"
+                )
+            else:
+                info.append(
+                    f"Минимальная скорость звука: "
+                    f"{device.min_sound_speed:g} м/с"
+                )
+
         if device.min_conductivity is not None:
-            info.append(f"Мин. проводимость: {device.min_conductivity:g} мкС/см")
+            info.append(
+                f"Мин. проводимость: {device.min_conductivity:g} мкС/см"
+            )
+
         if device.min_reynolds is not None:
             info.append(f"Мин. Re: {device.min_reynolds:g}")
+
         if device.manufacturer:
             info.append(f"Производитель: {device.manufacturer}")
+
         if device.datasheet_url:
             info.append(f"Даташит: {device.datasheet_url}")
 
@@ -194,29 +483,28 @@ class ResultsPage(BasePage):
     # ============================================================
     # AI-РЕКОМЕНДАЦИЯ
     # ============================================================
+
     def _ai_recommend(self):
         """Просит ИИ проанализировать параметры и рекомендовать приборы."""
         from sizing_app.services.ai_service import ai_service, SYSTEM_SIZING
 
-        # 1) Проверяем, что ИИ настроен
         ok, msg = ai_service.is_configured()
+
         if not ok:
             messagebox.showerror(
                 "AI-рекомендация",
-                "ИИ не настроен.\n\n" + msg +
-                "\n\nПошаговая инструкция:\n"
+                "ИИ не настроен.\n\n"
+                + msg
+                + "\n\nПошаговая инструкция:\n"
                 "1. Откройте config.ini.\n"
                 "2. Заполните секцию [ai]: provider = gigachat, api_key = ...\n"
-                "3. Сохраните файл и перезапустите приложение."
+                "3. Сохраните файл и перезапустите приложение.",
             )
             return
 
-        # 2) Собираем параметры процесса
-        fluid_page = self.main.get_page("Fluid")
-        params = fluid_page.collect_process_params()
-        if not params or params.get("flow", 0) <= 0:
-            messagebox.showerror("AI-подбор",
-                                 "Сначала заполните параметры на странице «Жидкость».")
+        params = self._collect_valid_params()
+
+        if params is None:
             return
 
         fluid_obj = self.main.context.get("fluid")
@@ -224,12 +512,13 @@ class ResultsPage(BasePage):
         principle = self.main.context.get("principle") or "не выбран"
 
         results = self.main.context.get("sizing_results") or []
-        results_text = "\n".join(
-            f"- {r['device_model']} ({r['device_type']}): {r['status']} — {r['message']}"
-            for r in results
-        ) or "—"
 
-        # 3) Формируем запрос к ИИ
+        results_text = "\n".join(
+            f"- {result['device_model']} ({result['device_type']}): "
+            f"{result['status']} — {result['message']}"
+            for result in results
+        ) or "Расчёт ещё не выполнялся."
+
         prompt = f"""Проанализируй условия подбора расходомера.
 
 Вещество: {fluid_name}
@@ -240,58 +529,93 @@ class ResultsPage(BasePage):
 Расход: {params['flow']} м³/ч
 Скорость звука: {params['sound_speed']} м/с
 Проводимость: {params['conductivity']} мкС/см
-Диаметр трубы (наруж.): {params['pipe_outer_mm']} мм, стенка {params['pipe_wall_mm']} мм
+Диаметр трубы (наружный): {params['pipe_outer_mm']} мм
+Толщина стенки: {params['pipe_wall_mm']} мм
 Принцип: {principle}
 
 Результаты автоматического расчёта:
 {results_text}
 
 Дай:
-1. Какие принципы измерения подойдут и почему (2–3 предложения).
-2. Что стоит проверить дополнительно.
-3. Какой из уже выбранных приборов выглядит оптимально.
+1. Какие принципы измерения могут подойти и почему.
+2. Что необходимо проверить дополнительно.
+3. Какой из выбранных приборов выглядит наиболее подходящим.
+
+Не утверждай, что прибор подходит окончательно, если для вывода
+недостаточно данных паспорта или условий эксплуатации.
 """
 
-        # 4) Открываем окно с ответом
         win = tk.Toplevel(self)
         win.title("AI-рекомендация")
         win.geometry("720x520")
         win.configure(bg=styles.BG)
 
-        header = tk.Label(win, text="🤖 Анализ от GigaChat",
-                          font=styles.FONT_TITLE, bg=styles.BG, fg=styles.FG)
+        header = tk.Label(
+            win,
+            text="🤖 Анализ от GigaChat",
+            font=styles.FONT_TITLE,
+            bg=styles.BG,
+            fg=styles.FG,
+        )
         header.pack(pady=8)
 
-        text = tk.Text(win, wrap="word", font=styles.FONT_BODY,
-                       bg=styles.INPUT_BG, fg=styles.FG,
-                       relief="solid", bd=1)
+        text = tk.Text(
+            win,
+            wrap="word",
+            font=styles.FONT_BODY,
+            bg=styles.INPUT_BG,
+            fg=styles.FG,
+            relief="solid",
+            bd=1,
+        )
         text.pack(fill="both", expand=True, padx=10, pady=10)
-        text.insert("1.0", "Анализирую условия… подождите 5–15 секунд.")
+        text.insert("1.0", "Анализирую условия… подождите.")
         text.config(state="disabled")
 
         scroll = tk.Scrollbar(win, command=text.yview)
         scroll.pack(side="right", fill="y")
         text.config(yscrollcommand=scroll.set)
 
-        btn_close = tk.Button(win, text="Закрыть", command=win.destroy,
-                              bg="#bdc3c7", bd=0, padx=15, pady=5)
-        btn_close.pack(pady=8)
+        tk.Button(
+            win,
+            text="Закрыть",
+            command=win.destroy,
+            bg="#bdc3c7",
+            bd=0,
+            padx=15,
+            pady=5,
+        ).pack(pady=8)
 
-        # 5) Запрос в фоновом потоке
         def on_done(success, answer):
+            if not win.winfo_exists():
+                return
+
             text.config(state="normal")
             text.delete("1.0", "end")
+
             if success:
-                text.insert("1.0", answer.strip())
+                text.insert("1.0", str(answer).strip())
             else:
-                text.insert("1.0", "⚠ Ошибка при обращении к ИИ:\n\n" + answer)
+                text.insert(
+                    "1.0",
+                    "⚠ Ошибка при обращении к ИИ:\n\n" + str(answer),
+                )
+
             text.config(state="disabled")
 
         def run():
             try:
-                ok_ans, ans = ai_service.ask(prompt, system=SYSTEM_SIZING)
-            except Exception as e:
-                ok_ans, ans = False, f"Исключение: {e}"
-            self.after(0, lambda: on_done(ok_ans, ans))
+                success, answer = ai_service.ask(
+                    prompt,
+                    system=SYSTEM_SIZING,
+                )
+            except Exception as exc:
+                success, answer = False, f"Исключение: {exc}"
+
+            try:
+                self.after(0, lambda: on_done(success, answer))
+            except tk.TclError:
+                # Главное окно уже закрыто.
+                pass
 
         threading.Thread(target=run, daemon=True).start()

@@ -35,12 +35,22 @@ class ExtraPage(BasePage):
                             "при сложных условиях.",
                  bg=styles.BG, fg=styles.MUTED).pack(pady=10)
 
-    def get_safety_margin(self) -> float:
-        try:
-            return float(self.entries["safety_margin"].get() or 0) / 100.0
-        except ValueError:
-            return 0.0
+    def get_safety_margin(self):
+        import math
 
+        try:
+            value = float(self.entries["safety_margin"].get())
+        except (ValueError, TypeError):
+            return None
+
+        if not math.isfinite(value):
+            return None
+
+        if not 0 <= value <= 100:
+            return None
+
+        return value / 100.0
+    
     def get_data(self) -> dict:
         return {k: e.get() for k, e in self.entries.items()}
 
