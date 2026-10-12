@@ -193,7 +193,6 @@ class ProjectRepository:
         return self._row_to_project(row) if row else None
 
     def save(self, project: Project) -> int:
-        """Вставка или обновление (если id задан)"""
         data_json = json.dumps(project.data, ensure_ascii=False)
         if project.id is None:
             cur = self.conn.execute(

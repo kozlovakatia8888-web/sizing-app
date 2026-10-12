@@ -129,6 +129,8 @@ class FluidPage(BasePage):
         return self.pipe_entries[key].get()
 
     def collect_process_params(self) -> dict:
+        import math
+
         try:
             result = {
                 "flow": float(self._get_entry("flow_rate") or 0),
@@ -141,24 +143,47 @@ class FluidPage(BasePage):
                 "pipe_outer_mm": float(self._get_pipe("outer_dia") or 0),
                 "pipe_wall_mm": float(self._get_pipe("wall_thickness") or 0),
             }
-        except ValueError:
+        except (ValueError, TypeError):
             return {}
 
+        # ---- Проверка на NaN и бесконечность ----
+        bad_names = {
+            "flow": "Расход",
+            "temp": "Температура",
+            "pressure": "Давление",
+            "density": "Плотность",
+            "viscosity": "Вязкость",
+            "sound_speed": "Скорость звука",
+            "conductivity": "Проводимость",
+            "pipe_outer_mm": "Наружный диаметр",
+            "pipe_wall_mm": "Толщина стенки",
+        }
         errors = []
-        if result["flow"] <= 0:
-            errors.append("Расход должен быть > 0")
-        if result["viscosity"] <= 0:
-            errors.append("Вязкость должна быть > 0")
-        if result["density"] <= 0:
-            errors.append("Плотность должна быть > 0")
-        if result["pressure"] < 0:
-            errors.append("Давление не может быть отрицательным")
-        if result["temp"] < -273.15:
-            errors.append("Температура ниже абсолютного нуля")
-        if result["pipe_outer_mm"] < 0:
-            errors.append("Наружный диаметр не может быть отрицательным")
-        if result["pipe_wall_mm"] < 0:
-            errors.append("Толщина стенки не может быть отрицательной")
+        for key, name in bad_names.items():
+            val = result[key]
+            if math.isnan(val):
+                errors.append(f"{name}: значение «nan» недопустимо")
+            elif math.isinf(val):
+                errors.append(f"{name}: бесконечность недопустима")
+
+        # ---- Физические проверки ----
+        if not errors:  # если уже есть ошибки — физику не проверяем
+            if result["flow"] <= 0:
+                errors.append("Расход должен быть > 0")
+            if result["viscosity"] <= 0:
+                errors.append("Вязкость должна быть > 0")
+            if result["density"] <= 0:
+                errors.append("Плотность должна быть > 0")
+            if result["pressure"] < 0:
+                errors.append("Давление не может быть отрицательным")
+            if result["temp"] < -273.15:
+                errors.append("Температура ниже абсолютного нуля")
+            if result["temp"] > 2000:
+                errors.append("Температура выше 2000 °C — вне разумных пределов")
+            if result["pipe_outer_mm"] < 0:
+                errors.append("Наружный диаметр не может быть отрицательным")
+            if result["pipe_wall_mm"] < 0:
+                errors.append("Толщина стенки не может быть отрицательной")
 
         if errors:
             return {"_errors": errors, **result}

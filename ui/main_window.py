@@ -101,6 +101,7 @@ class MainWindow:
             ("📑 PDF", self._on_pdf),
             ("⚙️ Настройки", self._on_settings),
             ("❓ Помощь", self._on_help),
+            ("💾 Сохранить как…", self._on_save_as),
         ]
         for text, cmd in actions:
             btn = tk.Button(
@@ -155,12 +156,19 @@ class MainWindow:
             self.context["principle"] = None
             self.context["fluid"] = None
             self.context["sizing_results"] = []
+            self.context["project_id"] = None
 
     def _on_load(self):
         messagebox.showinfo("Загрузка", "Реализуем на следующем подэтапе.")
 
     def _on_save(self):
         messagebox.showinfo("Сохранение", "Реализуем на следующем подэтапе.")
+
+    def _on_save_as(self):
+        from sizing_app.services import project_service
+        ok, msg = project_service.save_as_new(self)
+        (messagebox.showinfo if ok else messagebox.showerror)(
+            "Сохранить как…", msg)
 
     def _on_email(self):
         messagebox.showinfo("Email", "Реализуем на следующем подэтапе.")

@@ -1,6 +1,5 @@
 """Сервис сохранения/загрузки проектов"""
 from datetime import datetime
-from typing import Optional
 
 from sizing_app.core.models import Project, SizingResult
 from sizing_app.data.repositories import (
@@ -9,12 +8,18 @@ from sizing_app.data.repositories import (
 
 
 def save_current_project(main_window) -> tuple[bool, str]:
-    """Сохраняет текущее состояние UI в БД."""
+    """
+    Сохраняет текущее состояние UI.
+    • Если проект уже сохранялся — ОБНОВЛЯЕТ его.
+    • Если новый — создаёт запись.
+    Возвращает (успех, сообщение).
+    """
     try:
         data = main_window.collect_all_data()
 
         project_page_data = data.get("Project", {}) or {}
         proj = Project(
+            id=main_window.context.get("project_id"),   # ← ключевая строка
             name=project_page_data.get("project_name", "") or "Без имени",
             customer=project_page_data.get("customer", "") or "",
             created_at=datetime.now().isoformat(timespec="seconds"),
@@ -22,11 +27,10 @@ def save_current_project(main_window) -> tuple[bool, str]:
         )
 
         project_repo = ProjectRepository()
-        # Сохраняем как новый проект
-        pid = project_repo.save(proj)
+        pid = project_repo.save(proj)   # save() сам сделает UPDATE, если id задан
         main_window.context["project_id"] = pid
 
-        # Результаты расчёта
+        # Результаты расчёта — перезаписываем для этого проекта
         results_raw = main_window.context.get("sizing_results") or []
         device_repo = DeviceRepository()
         results = []
@@ -45,7 +49,10 @@ def save_current_project(main_window) -> tuple[bool, str]:
             ))
         ResultRepository().save_batch(pid, results)
 
-        return True, f"Проект сохранён (ID {pid})"
+        # Определяем, что было — INSERT или UPDATE (для сообщения)
+        was_new = proj.id is None
+        action = "создан" if was_new else "обновлён"
+        return True, f"Проект {action} (ID {pid})"
     except Exception as e:
         return False, f"Ошибка сохранения: {e}"
 
@@ -63,11 +70,9 @@ def load_project(main_window, project_id: int) -> tuple[bool, str]:
         if not proj:
             return False, "Проект не найден"
 
-        # Применяем данные
         main_window.apply_all_data(proj.data or {})
         main_window.context["project_id"] = project_id
 
-        # Восстанавливаем результаты (если были)
         results = ResultRepository().get_by_project(project_id)
         main_window.context["sizing_results"] = [
             {
@@ -85,3 +90,12 @@ def load_project(main_window, project_id: int) -> tuple[bool, str]:
         return True, f"Проект «{proj.name}» загружен"
     except Exception as e:
         return False, f"Ошибка загрузки: {e}"
+
+
+def save_as_new(main_window) -> tuple[bool, str]:
+    """
+    Сохраняет текущее состояние как НОВЫЙ проект.
+    Полезно, если нужно сделать копию.
+    """
+    main_window.context["project_id"] = None
+    return save_current_project(main_window)

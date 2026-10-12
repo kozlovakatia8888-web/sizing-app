@@ -64,17 +64,43 @@ def check_compatibility(
         return (STATUS_OK, "OK")
 
     if device.type == "vortex":
-        if pipe_outer_mm > 0 and viscosity > 0 and density > 0:
-            inner_m = (pipe_outer_mm - 2 * pipe_wall_mm) / 1000.0
-            if inner_m > 0:
-                area = math.pi * inner_m ** 2 / 4.0
-                v = (flow / 3600.0) / area if area > 0 else 0.0
-                dyn_visc = viscosity / 1000.0
-                Re = density * v * inner_m / dyn_visc if dyn_visc > 0 else 0.0
-                if device.min_reynolds and Re < device.min_reynolds:
-                    return (STATUS_LIMITED,
-                            f"Re={Re:.0f} < {device.min_reynolds:g}")
-        return (STATUS_OK, "OK")
+        # Для вихревого принципа критично число Рейнольдса.
+        # Если не можем его посчитать — не выдаём «OK».
 
+        # 1) Проверяем, что геометрия корректна
+        if pipe_outer_mm <= 0:
+            return (STATUS_LIMITED,
+                    "Не задан наружный диаметр трубы — Re не рассчитан")
+
+        inner_m = (pipe_outer_mm - 2 * pipe_wall_mm) / 1000.0
+        if inner_m <= 0:
+            return (STATUS_INCOMPATIBLE,
+                    f"Внутренний диаметр ≤ 0 "
+                    f"(Dн={pipe_outer_mm:g} мм, стенка={pipe_wall_mm:g} мм)")
+
+        # 2) Проверяем, что плотность и вязкость заданы и корректны
+        if density <= 0 or not math.isfinite(density):
+            return (STATUS_LIMITED,
+                    "Некорректная плотность — Re не рассчитан")
+        if viscosity <= 0 or not math.isfinite(viscosity):
+            return (STATUS_LIMITED,
+                    "Некорректная вязкость — Re не рассчитан")
+
+        # 3) Считаем Re
+        area = math.pi * inner_m ** 2 / 4.0
+        v = (flow / 3600.0) / area if area > 0 else 0.0
+        dyn_visc = viscosity / 1000.0
+        Re = density * v * inner_m / dyn_visc
+
+        # 4) Проверяем, что Re получилось разумным
+        if not math.isfinite(Re):
+            return (STATUS_LIMITED,
+                    "Не удалось корректно рассчитать число Рейнольдса")
+
+        min_re = device.min_reynolds or 20000
+        if Re < min_re:
+            return (STATUS_LIMITED, f"Re={Re:.0f} < {min_re:g}")
+        return (STATUS_OK, f"Re={Re:.0f}")
+    
     # coriolis и остальные — только общие проверки
     return (STATUS_OK, "OK")
