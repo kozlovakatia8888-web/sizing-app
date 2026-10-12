@@ -1,0 +1,28 @@
+# Секретные настройки
+config.ini
+.env
+.env.*
+
+# База данных и локальные данные
+*.db
+*.sqlite
+*.sqlite3
+
+# Python: кеш и временные файлы
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Виртуальное окружение
+.venv/
+venv/
+
+# Результаты сборки
+build/
+dist/
+*.spec
+
+# Файлы редакторов и операционной системы
+.vscode/
+.DS_Store
+Thumbs.db
