@@ -1,16 +1,15 @@
 """
 Сервис ИИ-помощника. Сейчас поддерживает GigaChat.
-Позже можно добавить OpenRouter, Ollama — архитектура готова.
 """
+
+import queue
 import threading
-from typing import Callable, Optional
+import tkinter as tk
+from typing import Callable
 
 from sizing_app import config
 
 
-# ============================================================
-# ОБЁРТКА НАД GIGACHAT
-# ============================================================
 class AIService:
     """Единая точка входа для запросов к ИИ."""
 
@@ -21,46 +20,70 @@ class AIService:
         self._api_key = config.get("ai", "api_key", "") or ""
 
     # ---------------- ПРОВЕРКА ДОСТУПНОСТИ ----------------
+
     def is_configured(self) -> tuple[bool, str]:
-        """Проверяет, настроен ли ИИ. Возвращает (готовность, сообщение)."""
         if self._provider == "none":
-            return False, ("ИИ не настроен.\n"
-                           "Откройте config.ini и заполните секцию [ai].")
+            return False, (
+                "ИИ не настроен.\n"
+                "Откройте config.ini и заполните секцию [ai]."
+            )
+
         if self._provider == "gigachat":
             if not self._api_key.strip():
-                return False, ("Не задан api_key для GigaChat.\n"
-                               "Получите ключ на https://developers.sber.ru/portal/products/gigachat")
+                return False, (
+                    "Не задан [ai].api_key для GigaChat.\n"
+                    "Получите ключ: "
+                    "https://developers.sber.ru/portal/products/gigachat"
+                )
+            if "your_" in self._api_key.lower():
+                return False, (
+                    "В config.ini остался плейсхолдер в [ai].api_key "
+                    "из config.example.ini.\nВставьте реальный ключ."
+                )
             try:
                 import gigachat  # noqa: F401
             except ImportError:
-                return False, ("Библиотека gigachat не установлена.\n"
-                               "Выполните в командной строке:\n"
-                               "    pip install gigachat")
+                return False, (
+                    "Библиотека gigachat не установлена.\n"
+                    "Выполните:\n"
+                    "    pip install gigachat"
+                )
             return True, "GigaChat готов"
-        return False, f"Провайдер «{self._provider}» не поддерживается."
+
+        return False, (
+            f"Провайдер «{self._provider}» не поддерживается."
+        )
 
     # ---------------- ЛЕНИВАЯ ИНИЦИАЛИЗАЦИЯ КЛИЕНТА ----------------
+
     def _get_client(self):
         if self._client is not None:
             return self._client
 
         if self._provider == "gigachat":
             from gigachat import GigaChat
+
+            # ВНИМАНИЕ (ТЗ п. 7.6): verify_ssl_certs=False отключает
+            # проверку TLS. Это временное решение, пока не подключён
+            # корневой сертификат НУЦ Минцифры.
+            # TODO: положить russian_trusted_root_ca.pem в
+            # assets/certs и передать путь в verify_ssl_certs.
             self._client = GigaChat(
                 credentials=self._api_key,
                 model=self._model,
-                verify_ssl_certs=False,  # отключает проверку сертификата Минцифры
+                verify_ssl_certs=False,
                 timeout=30,
             )
             return self._client
 
-        raise RuntimeError(f"Провайдер «{self._provider}» не поддерживается")
+        raise RuntimeError(
+            f"Провайдер «{self._provider}» не поддерживается"
+        )
 
     # ---------------- ЗАПРОС ----------------
-    def ask(self, prompt: str, system: str = None) -> tuple[bool, str]:
-        """
-        Синхронный запрос. Возвращает (успех, ответ_или_ошибка).
-        """
+
+    def ask(self, prompt: str, system: str | None = None) -> tuple[bool, str]:
+        """Синхронный запрос. Возвращает (успех, ответ_или_ошибка)."""
         ok, msg = self.is_configured()
         if not ok:
             return False, msg
@@ -68,41 +91,53 @@ class AIService:
         try:
             client = self._get_client()
 
-            # Собираем сообщения
             messages = []
             if system:
                 messages.append({"role": "system", "content": system})
             messages.append({"role": "user", "content": prompt})
 
+            # temperature может быть введена с опечаткой — не падаем.
+            try:
+                temperature = float(
+                    config.get("ai", "temperature", "0.3")
+                )
+            except (TypeError, ValueError):
+                temperature = 0.3
+
             response = client.chat({
                 "messages": messages,
                 "max_tokens": config.get_int("ai", "max_tokens", 2048),
-                "temperature": float(config.get("ai", "temperature", "0.3")),
+                "temperature": temperature,
             })
 
-            # Извлекаем текст
             answer = response.choices[0].message.content
             return True, answer
         except Exception as e:
             return False, f"Ошибка ИИ: {e}"
 
-    def ask_async(self, prompt: str, system: str,
-                  callback: Callable[[bool, str], None],
-                  root: tk.Misc = None) -> None:
+    def ask_async(
+        self,
+        prompt: str,
+        system: str | None,
+        callback: Callable[[bool, str], None],
+        root: tk.Misc | None = None,
+    ) -> None:
         """Асинхронный запрос. callback вызывается в главном потоке Tkinter.
 
-        root — любой виджет Tkinter (обычно self в странице). Если не передан,
-        callback вызовется из рабочего потока (небезопасно для UI).
+        root — любой виджет Tkinter (обычно self в странице).
+        Если root не передан, callback будет вызван из рабочего потока —
+        это небезопасно для UI, режим сохранён для обратной совместимости.
         """
         if root is None:
-            # Обратная совместимость: старый режим
-            def worker():
+            def worker_legacy():
                 ok, msg = self.ask(prompt, system)
                 callback(ok, msg)
-            threading.Thread(target=worker, daemon=True).start()
+            threading.Thread(
+                target=worker_legacy, daemon=True
+            ).start()
             return
 
-        result_queue: queue.Queue = queue.Queue()
+        result_queue: "queue.Queue[tuple[bool, str]]" = queue.Queue()
 
         def worker():
             try:
@@ -113,17 +148,33 @@ class AIService:
 
         def poll():
             try:
+                if not root.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            try:
                 ok, msg = result_queue.get_nowait()
             except queue.Empty:
-                root.after(100, poll)
+                try:
+                    root.after(100, poll)
+                except tk.TclError:
+                    pass
                 return
-            callback(ok, msg)
+            try:
+                callback(ok, msg)
+            except tk.TclError:
+                # Виджет уже уничтожен — молча выходим.
+                pass
 
         threading.Thread(target=worker, daemon=True).start()
-        root.after(100, poll)
+        try:
+            root.after(100, poll)
+        except tk.TclError:
+            pass
+
 
 # ============================================================
-# СИСТЕМНЫЕ ПРОМПТЫ (профили ИИ)
+# СИСТЕМНЫЕ ПРОМПТЫ
 # ============================================================
 
 SYSTEM_HELP = """Ты — встроенный ИИ-помощник программы «Расчёт расходомеров».

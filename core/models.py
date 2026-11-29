@@ -40,6 +40,7 @@ class Project:
     name: str = ""
     customer: str = ""
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = ""
     data: dict = field(default_factory=dict)   # все поля проекта (PA, VK, comments и т.д.)
 
 

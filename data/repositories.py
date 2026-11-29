@@ -358,7 +358,14 @@ class ProjectRepository:
         return self._row_to_project(row) if row else None
 
     def save(self, project: Project) -> int:
-        """Вставка или обновление (если id задан)."""
+        """Вставка или обновление.
+
+        При UPDATE:
+        • created_at НЕ перезаписывается (дата создания иммутабельна);
+        • updated_at ставится в текущее время;
+        • если записи с таким id нет — делается INSERT
+            (защита от «тихого» UPDATE в пустоту).
+        """
         from datetime import datetime
         data_json = json.dumps(project.data, ensure_ascii=False)
         now = datetime.now().isoformat(timespec="seconds")
@@ -367,23 +374,33 @@ class ProjectRepository:
             with self.conn:
                 cur = self.conn.execute(
                     """INSERT INTO projects
-                       (name, customer, created_at, updated_at, data_json)
-                       VALUES (?, ?, ?, ?, ?)""",
+                    (name, customer, created_at, updated_at, data_json)
+                    VALUES (?, ?, ?, ?, ?)""",
                     (project.name, project.customer,
-                     project.created_at or now, now, data_json)
+                    project.created_at or now, now, data_json)
                 )
                 project.id = cur.lastrowid
+                project.updated_at = now
                 return project.id
 
         with self.conn:
-            self.conn.execute(
+            cur = self.conn.execute(
                 """UPDATE projects
-                   SET name=?, customer=?, created_at=?, updated_at=?,
-                       data_json=?
-                   WHERE id=?""",
-                (project.name, project.customer, project.created_at,
-                 now, data_json, project.id)
+                SET name=?, customer=?, updated_at=?, data_json=?
+                WHERE id=?""",
+                (project.name, project.customer, now, data_json, project.id)
             )
+            if cur.rowcount == 0:
+                # Запись исчезла (например, БД пересоздали) — вставляем заново.
+                cur = self.conn.execute(
+                    """INSERT INTO projects
+                    (name, customer, created_at, updated_at, data_json)
+                    VALUES (?, ?, ?, ?, ?)""",
+                    (project.name, project.customer,
+                    project.created_at or now, now, data_json)
+                )
+                project.id = cur.lastrowid
+            project.updated_at = now
             return project.id
 
     def delete(self, project_id: int) -> None:

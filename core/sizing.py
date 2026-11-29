@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 from sizing_app.core.models import Device
 
 
+# ============================================================
+# КОНСТАНТЫ СТАТУСОВ
+# ============================================================
 STATUS_OK = "OK"
 STATUS_LIMITED = "Ограниченно"
 STATUS_INCOMPATIBLE = "Несовместим"
@@ -19,6 +22,9 @@ STATUS_LABEL = {
 _SUPPORTED_TYPES = {"ultrasonic", "electromagnetic", "vortex", "coriolis"}
 
 
+# ============================================================
+# РЕЗУЛЬТАТ ПРОВЕРКИ
+# ============================================================
 @dataclass
 class CompatibilityResult:
     """Результат проверки совместимости.
@@ -36,13 +42,6 @@ class CompatibilityResult:
         return self.status, self.message
 
 
-def _finite(value) -> bool:
-    try:
-        return math.isfinite(float(value))
-    except (TypeError, ValueError, OverflowError):
-        return False
-
-
 def _incompatible(message: str, **kwargs) -> CompatibilityResult:
     return CompatibilityResult(STATUS_INCOMPATIBLE, message, **kwargs)
 
@@ -54,6 +53,52 @@ def _limited(message: str, **kwargs) -> CompatibilityResult:
 def _ok(message: str = "OK", **kwargs) -> CompatibilityResult:
     return CompatibilityResult(STATUS_OK, message, **kwargs)
 
+
+def _finite(value) -> bool:
+    """True, если значение можно представить конечным числом."""
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+# ============================================================
+# ФИЗИЧЕСКИЕ РАСЧЁТЫ (ВЫДЕЛЕНЫ ДЛЯ ТЕСТОВ)
+# ============================================================
+
+def calculate_velocity(flow_m3h: float, inner_dia_m: float) -> float:
+    """Скорость потока v = Q / A, где A = π·D²/4.
+
+    Параметры:
+      flow_m3h — объёмный расход, м³/ч
+      inner_dia_m — внутренний диаметр трубы, м
+    Возвращает скорость, м/с.
+    """
+    area = math.pi * inner_dia_m ** 2 / 4.0
+    return (flow_m3h / 3600.0) / area
+
+
+def calculate_reynolds(
+    density: float,
+    velocity: float,
+    inner_dia_m: float,
+    dynamic_viscosity_pas: float,
+) -> float:
+    """Число Рейнольдса Re = ρ·v·D / μ.
+
+    Параметры:
+      density — плотность, кг/м³
+      velocity — скорость потока, м/с
+      inner_dia_m — внутренний диаметр, м
+      dynamic_viscosity_pas — динамическая вязкость, Па·с
+    Возвращает число Рейнольдса (безразмерное).
+    """
+    return density * velocity * inner_dia_m / dynamic_viscosity_pas
+
+
+# ============================================================
+# ОСНОВНАЯ ЛОГИКА
+# ============================================================
 
 def analyze_compatibility(
     device: Device,
@@ -67,9 +112,16 @@ def analyze_compatibility(
     pipe_outer_mm: float = 0.0,
     pipe_wall_mm: float = 0.0,
 ) -> CompatibilityResult:
-    """Полный анализ совместимости с перечнем ограничений."""
+    """Полный анализ совместимости с перечнем ограничений.
 
-    # 1. Валидация входных параметров ----------------------------------
+    Единицы измерения:
+      flow — м³/ч;  temp — °C;  pressure — бар;
+      density — кг/м³;  viscosity — мПа·с;
+      sound_speed — м/с;  conductivity — мкСм/см;
+      pipe_outer_mm, pipe_wall_mm — мм.
+    """
+
+    # 1. Валидация входных параметров
     parameters = {
         "Расход": flow,
         "Температура": temp,
@@ -104,7 +156,7 @@ def analyze_compatibility(
     if pipe_outer_mm < 0 or pipe_wall_mm < 0:
         return _incompatible("Размеры трубы не могут быть отрицательными")
 
-    # 2. Проверка корректности данных каталога -------------------------
+    # 2. Проверка корректности данных каталога
     device_limits = {
         "минимальный расход": device.min_flow,
         "максимальный расход": device.max_flow,
@@ -126,7 +178,7 @@ def analyze_compatibility(
     if device.max_pressure < 0:
         return _limited("Некорректное максимальное давление в каталоге")
 
-    # 3. Общие диапазоны — собираем ВСЕ нарушения сразу ----------------
+    # 3. Общие диапазоны — собираем ВСЕ нарушения сразу
     general_issues: list[str] = []
     if flow < device.min_flow or flow > device.max_flow:
         general_issues.append(
@@ -148,7 +200,7 @@ def analyze_compatibility(
             limitations=general_issues,
         )
 
-    # 4. Тип-специфичные проверки --------------------------------------
+    # 4. Тип-специфичные проверки
     if device.type not in _SUPPORTED_TYPES:
         return _limited(
             f"Тип прибора «{device.type or '—'}» "
@@ -170,14 +222,17 @@ def analyze_compatibility(
     return _ok("Проверены общие диапазоны прибора")
 
 
+# ============================================================
+# СПЕЦИФИЧНЫЕ ПРОВЕРКИ
+# ============================================================
+
 def _check_ultrasonic(
     device: Device, sound_speed: float
 ) -> CompatibilityResult:
     lower = device.min_sound_speed
     upper = device.max_sound_speed
 
-    # КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: обе границы отсутствуют → LIMITED,
-    # а не OK (ТЗ п. 3.1.2).
+    # Обе границы отсутствуют → LIMITED (ТЗ п. 3.1.2)
     if lower is None and upper is None:
         return _limited(
             "В каталоге не заданы границы скорости звука",
@@ -233,7 +288,7 @@ def _check_electromagnetic(
 ) -> CompatibilityResult:
     minimum = device.min_conductivity
 
-    # КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: порог не задан → LIMITED, а не OK.
+    # Порог не задан → LIMITED, а не OK (ТЗ п. 3.1.2)
     if minimum is None:
         return _limited(
             "В каталоге не задан порог проводимости",
@@ -241,9 +296,7 @@ def _check_electromagnetic(
         )
 
     if not _finite(minimum) or minimum < 0:
-        return _limited(
-            "Некорректный порог проводимости в каталоге"
-        )
+        return _limited("Некорректный порог проводимости в каталоге")
 
     if conductivity < minimum:
         return _limited(
@@ -279,10 +332,10 @@ def _check_vortex(
         )
 
     inner_m = inner_mm / 1000.0
-    area = math.pi * inner_m ** 2 / 4.0
-    velocity = (flow / 3600.0) / area
-    dynamic_viscosity = viscosity / 1000.0  # мПа·с → Па·с
-    reynolds = density * velocity * inner_m / dynamic_viscosity
+    velocity = calculate_velocity(flow, inner_m)
+    # Входная вязкость в мПа·с, для расчёта — Па·с
+    dynamic_viscosity = viscosity / 1000.0
+    reynolds = calculate_reynolds(density, velocity, inner_m, dynamic_viscosity)
 
     if not math.isfinite(reynolds):
         return _limited(
@@ -297,9 +350,7 @@ def _check_vortex(
             unchecked=["число Рейнольдса"],
         )
     if not _finite(min_re) or min_re <= 0:
-        return _limited(
-            "В каталоге задан некорректный минимальный Re"
-        )
+        return _limited("В каталоге задан некорректный минимальный Re")
 
     if reynolds < min_re:
         return _limited(
@@ -310,6 +361,10 @@ def _check_vortex(
         )
     return _ok(f"Re={reynolds:.0f}")
 
+
+# ============================================================
+# ОБЁРТКА ДЛЯ ОБРАТНОЙ СОВМЕСТИМОСТИ
+# ============================================================
 
 def check_compatibility(
     device: Device,

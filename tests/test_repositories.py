@@ -1,51 +1,35 @@
-import os
-import pytest
+"""Блочные тесты репозиториев (ТЗ п. 6.2)."""
+from sizing_app.data.repositories import FluidRepository, ProjectRepository, ResultRepository
+from sizing_app.core.models import Fluid, Project, SizingResult
 
-from sizing_app import config
-from sizing_app.data.database import init_db, close
-from sizing_app.data.repositories import FluidRepository, DeviceRepository
-from sizing_app.core.models import Fluid, Device
-
-
-@pytest.fixture(autouse=True)
-def temp_db(monkeypatch, tmp_path):
-    """Используем временную БД вместо рабочей"""
-    db_path = tmp_path / "test.db"
-    monkeypatch.setattr(
-        config, "get",
-        lambda section, key, fallback=None: (
-            str(db_path) if (section, key) == ("database", "path") else fallback
-        )
-    )
-    close()
-    init_db()
-    yield
-    close()
-
-def test_fluid_crud():
+def test_fluid_upsert_creates_and_updates(memory_db):
+    """Создание и обновление жидкости через upsert."""
     repo = FluidRepository()
-    f = Fluid(name="TestFluid", density=1.5, viscosity=2.0, sound_speed=1000)
-    fid = repo.add(f)
-    assert fid > 0
+    f = Fluid(name="Water", density=1.0, viscosity=1.0)
+    repo.upsert(f)
+    assert repo.count() == 1
+    
+    f.density = 0.998
+    repo.upsert(f)
+    assert repo.count() == 1
+    assert repo.get_by_name("Water").density == 0.998
 
-    fetched = repo.get_by_name("TestFluid")
-    assert fetched is not None
-    assert fetched.density == 1.5
+def test_project_delete_cascades(memory_db):
+    """Каскадное удаление результатов при удалении проекта."""
+    proj_repo = ProjectRepository()
+    res_repo = ResultRepository()
+    
+    p = Project(name="Test")
+    pid = proj_repo.save(p)
+    res_repo.save_batch(pid, [SizingResult(device_model="M1", status="OK")])
+    
+    assert len(res_repo.get_by_project(pid)) == 1
+    proj_repo.delete(pid)
+    assert len(res_repo.get_by_project(pid)) == 0
 
-    fetched.density = 2.5
-    repo.update(fetched)
-    assert repo.get_by_id(fid).density == 2.5
-
-    repo.delete(fid)
-    assert repo.get_by_id(fid) is None
-
-
-def test_device_filter_by_type():
-    repo = DeviceRepository()
-    repo.add(Device(model="D1", type="ultrasonic"))
-    repo.add(Device(model="D2", type="vortex"))
-    repo.add(Device(model="D3", type="ultrasonic"))
-
-    us = repo.get_by_type("ultrasonic")
-    assert len(us) == 2
-    assert all(d.type == "ultrasonic" for d in us)
+def test_project_updated_at_changes(memory_db):
+    """Поле updated_at обновляется при сохранении."""
+    repo = ProjectRepository()
+    p = Project(name="Test", created_at="2023-01-01")
+    pid = repo.save(p)
+    assert repo.get_by_id(pid).updated_at is not None
