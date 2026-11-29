@@ -1,6 +1,7 @@
-"""Страница ИИ-помощника: чат с автоматическим контекстом и RAG"""
-import tkinter as tk
+"""Страница ИИ-помощника: чат с автоматическим контекстом и RAG."""
+import queue
 import threading
+import tkinter as tk
 
 from sizing_app.ui import styles
 from sizing_app.ui.pages.base_page import BasePage
@@ -11,6 +12,7 @@ from sizing_app.ai.knowledge_base import build_context_block
 class AIPage(BasePage):
     def build(self):
         self.title("🤖 ИИ-помощник")
+        self._pending = False
 
         # ----- Строка статуса -----
         ok, msg = ai_service.is_configured()
@@ -119,7 +121,6 @@ class AIPage(BasePage):
         self.entry.delete(0, "end")
         prompt = "Проанализируй мои параметры:\n" + ctx
         self.entry.insert(0, prompt)
-        # Перемещаем курсор в конец
         self.entry.icursor("end")
 
     def _ask_preset(self, text: str):
@@ -128,6 +129,9 @@ class AIPage(BasePage):
         self._send()
 
     def _send(self):
+        if self._pending:
+            return
+
         text = self.entry.get().strip()
         if not text:
             return
@@ -157,24 +161,66 @@ class AIPage(BasePage):
         full_prompt += f"ВОПРОС ПОЛЬЗОВАТЕЛЯ:\n{text}"
 
         self._append("user", text)
+
+        # Запоминаем строку, с которой начинается «… думаю …»,
+        # чтобы потом аккуратно её удалить (без хрупких "end-3l").
+        try:
+            think_line = int(self.history.index("end").split(".")[0])
+        except tk.TclError:
+            think_line = 1
         self._append("meta", "… думаю …")
+
         self.send_btn.config(state="disabled")
+        self._pending = True
 
-        def on_done(success, answer):
-            # Убираем строку «… думаю …»
-            self.history.config(state="normal")
-            # удаляем последние 2 строки (пустую + meta)
-            self.history.delete("end-3l", "end-1l")
-            self.history.config(state="disabled")
+        result_queue: "queue.Queue[tuple[bool, str]]" = queue.Queue()
 
-            if success:
-                self._append("ai", answer.strip())
-            else:
-                self._append("err", answer)
+        def worker():
+            try:
+                ok2, ans = ai_service.ask(full_prompt, system=SYSTEM_HELP)
+            except Exception as e:
+                ok2, ans = False, f"Исключение: {e}"
+            result_queue.put((ok2, ans))
+
+        def poll():
+            # Если страницу/окно закрыли — прекращаем цикл.
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+
+            try:
+                ok2, ans = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    self.after(150, poll)
+                except tk.TclError:
+                    pass
+                return
+
+            # Убираем «… думаю …» и пишем ответ.
+            try:
+                self.history.config(state="normal")
+                self.history.delete(f"{think_line}.0", "end")
+                self.history.config(state="disabled")
+
+                if ok2:
+                    self._append("ai", ans.strip())
+                else:
+                    self._append("err", ans)
+            except tk.TclError:
+                return
+            finally:
+                self._pending = False
+                try:
+                    self.send_btn.config(state="normal")
+                except tk.TclError:
+                    pass
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            self.after(150, poll)
+        except tk.TclError:
+            self._pending = False
             self.send_btn.config(state="normal")
-
-        def run_async():
-            ok2, ans = ai_service.ask(full_prompt, system=SYSTEM_HELP)
-            self.after(0, lambda: on_done(ok2, ans))
-
-        threading.Thread(target=run_async, daemon=True).start()

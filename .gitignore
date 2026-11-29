@@ -1,28 +1,35 @@
-# Секретные настройки
+# --- Секреты и локальная конфигурация ---
 config.ini
-.env
-.env.*
+*.local.ini
 
-# База данных и локальные данные
+# --- Базы данных ---
 *.db
-*.sqlite
-*.sqlite3
+*.db-wal
+*.db-shm
 
-# Python: кеш и временные файлы
+# --- Python ---
 __pycache__/
 *.py[cod]
-.pytest_cache/
-
-# Виртуальное окружение
-.venv/
-venv/
-
-# Результаты сборки
+*$py.class
+*.so
+.Python
 build/
 dist/
-*.spec
+*.egg-info/
+.eggs/
 
-# Файлы редакторов и операционной системы
+# --- Виртуальные окружения ---
+.venv/
+venv/
+env/
+
+# --- IDE / OS ---
+.idea/
 .vscode/
+*.swp
 .DS_Store
 Thumbs.db
+
+# --- Логи ---
+*.log
+logs/

@@ -3,7 +3,7 @@
 Запуск: python -m sizing_app.data.migrations
 """
 from sizing_app.data.database import init_db
-from sizing_app.data.repositories import FluidRepository, DeviceRepository
+from sizing_app.repositories import FluidRepository, DeviceRepository
 from sizing_app.core.models import Fluid, Device
 
 

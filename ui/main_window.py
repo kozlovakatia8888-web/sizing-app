@@ -1,6 +1,6 @@
-import tkinter as tk
 import os
 import tempfile
+import tkinter as tk
 from tkinter import messagebox, simpledialog, Toplevel, Listbox, END
 
 from sizing_app.ui import styles
@@ -10,11 +10,10 @@ from sizing_app.ui.pages.devices_page import DevicesPage
 from sizing_app.ui.pages.fluid_page import FluidPage
 from sizing_app.ui.pages.extra_page import ExtraPage
 from sizing_app.ui.pages.results_page import ResultsPage
-from sizing_app.services import pdf_service, email_service, project_service
-from sizing_app.ui import styles
-from sizing_app.data.repositories import ProjectRepository  # для диалога
 from sizing_app.ui.pages.admin_page import AdminPage
 from sizing_app.ui.pages.ai_page import AIPage
+from sizing_app.services import pdf_service, email_service, project_service
+
 
 class MainWindow:
     def __init__(self, root):
@@ -25,7 +24,6 @@ class MainWindow:
 
         styles.setup_ttk_styles(self.root)
 
-        # Реестр страниц: {ключ: класс страницы}
         self.PAGES = {
             "Project": ProjectPage,
             "Principle": PrinciplePage,
@@ -37,23 +35,22 @@ class MainWindow:
             "AI": AIPage,
         }
 
-        # Экземпляры страниц (создаются лениво)
         self.page_instances = {}
         self.current_page_key = None
 
-        # Ссылка на общий контекст (данные проекта, БД и т.д.)
         self.context = {
-            "principle": None,           # выбранный принцип
-            "fluid": None,               # выбранная жидкость (Fluid)
-            "project": None,             # текущий проект
-            "sizing_results": [],        # результаты расчёта
+            "principle": None,
+            "fluid": None,
+            "device_selection": set(),
+            "project": None,
+            "project_id": None,
+            "sizing_results": [],
         }
 
         self._build_toolbar()
         self.main_frame = tk.Frame(self.root, bg=styles.BG)
         self.main_frame.pack(fill="both", expand=True, padx=10, pady=10)
 
-        # Открываем первую страницу
         self.show_page("Project")
 
     # ---------------- ВЕРХНЯЯ ПАНЕЛЬ ----------------
@@ -62,7 +59,6 @@ class MainWindow:
         toolbar.pack(side="top", fill="x")
         toolbar.pack_propagate(False)
 
-        # Левая часть — кнопки страниц
         left = tk.Frame(toolbar, bg=styles.TOOLBAR_BG)
         left.pack(side="left", fill="y", padx=10)
 
@@ -74,7 +70,7 @@ class MainWindow:
             ("🔧 Дополнительно", "Extra"),
             ("📊 Результаты", "Results"),
             ("🛠 База данных", "Admin"),
-            ("🤖 ИИ-помощник", "AI"),    
+            ("🤖 ИИ-помощник", "AI"),
         ]
         for text, key in page_buttons:
             btn = tk.Button(
@@ -88,7 +84,6 @@ class MainWindow:
             )
             btn.pack(side="left", padx=1)
 
-        # Правая часть — действия
         right = tk.Frame(toolbar, bg=styles.TOOLBAR_BG)
         right.pack(side="right", fill="y", padx=10)
 
@@ -96,12 +91,12 @@ class MainWindow:
             ("📄 Новый", self._on_new),
             ("📂 Загрузить", self._on_load),
             ("💾 Сохранить", self._on_save),
+            ("💾 Сохранить как…", self._on_save_as),
             ("✉️ Email", self._on_email),
             ("🖨️ Печать", self._on_print),
             ("📑 PDF", self._on_pdf),
             ("⚙️ Настройки", self._on_settings),
             ("❓ Помощь", self._on_help),
-            ("💾 Сохранить как…", self._on_save_as),
         ]
         for text, cmd in actions:
             btn = tk.Button(
@@ -116,12 +111,9 @@ class MainWindow:
 
     # ---------------- НАВИГАЦИЯ ----------------
     def show_page(self, key):
-        """Переключает активную страницу. Если её нет в реестре — заглушка."""
-        # Скрыть текущую
         if self.current_page_key and self.current_page_key in self.page_instances:
             self.page_instances[self.current_page_key].pack_forget()
 
-        # Создать экземпляр страницы, если его ещё нет
         if key not in self.page_instances:
             if key not in self.PAGES:
                 self.page_instances[key] = self._make_placeholder(key)
@@ -132,13 +124,11 @@ class MainWindow:
         self.page_instances[key].pack(fill="both", expand=True)
         self.current_page_key = key
 
-        # Хук на "показать" (страница может обновить данные)
         page = self.page_instances[key]
         if hasattr(page, "on_show"):
             page.on_show()
 
     def _make_placeholder(self, key):
-        """Заглушка для ещё не реализованных страниц"""
         frame = tk.Frame(self.main_frame, bg=styles.BG)
         tk.Label(frame, text=f"Страница «{key}»",
                  font=styles.FONT_TITLE, bg=styles.BG, fg=styles.FG).pack(pady=30)
@@ -146,74 +136,11 @@ class MainWindow:
                  font=styles.FONT_BODY, bg=styles.BG, fg=styles.MUTED).pack()
         return frame
 
-    # ---------------- ДЕЙСТВИЯ ВЕРХНЕЙ ПАНЕЛИ ----------------
-    # Пока заглушки — доработаем на 1.6.6+
+    # ---------------- ДЕЙСТВИЯ ----------------
     def _on_new(self):
-        if messagebox.askyesno("Новый проект", "Очистить текущие данные?"):
-            for key, page in self.page_instances.items():
-                if hasattr(page, "clear"):
-                    page.clear()
-            self.context["principle"] = None
-            self.context["fluid"] = None
-            self.context["sizing_results"] = []
-            self.context["project_id"] = None
-
-    def _on_load(self):
-        messagebox.showinfo("Загрузка", "Реализуем на следующем подэтапе.")
-
-    def _on_save(self):
-        messagebox.showinfo("Сохранение", "Реализуем на следующем подэтапе.")
-
-    def _on_save_as(self):
-        from sizing_app.services import project_service
-        ok, msg = project_service.save_as_new(self)
-        (messagebox.showinfo if ok else messagebox.showerror)(
-            "Сохранить как…", msg)
-
-    def _on_email(self):
-        messagebox.showinfo("Email", "Реализуем на следующем подэтапе.")
-
-    def _on_print(self):
-        messagebox.showinfo("Печать", "Реализуем на следующем подэтапе.")
-
-    def _on_pdf(self):
-        messagebox.showinfo("PDF", "Реализуем на следующем подэтапе.")
-
-    def _on_settings(self):
-        messagebox.showinfo("Настройки", "Реализуем на следующем подэтапе.")
-
-    def _on_help(self):
-        import webbrowser
-        webbrowser.open("https://krohne.com/en/support/download-center/manuals")
-
-        # -------- утилиты для страниц --------
-    def get_page(self, key):
-        """Возвращает экземпляр страницы (создаёт, если нужно)"""
-        if key not in self.page_instances:
-            self.show_page(key)
-        return self.page_instances.get(key)
-
-    def collect_all_data(self) -> dict:
-        """Собирает данные со всех страниц — для сохранения проекта"""
-        data = {}
-        for key, page in self.page_instances.items():
-            if hasattr(page, "get_data"):
-                data[key] = page.get_data()
-        return data
-
-    def apply_all_data(self, data: dict):
-        """Применяет данные ко всем страницам — при загрузке проекта"""
-        # Сначала принцип, потом устройства (они от него зависят)
-        order = ["Project", "Principle", "Fluid", "Extra", "Devices"]
-        for key in order:
-            page = self.get_page(key)
-            if page and hasattr(page, "set_data") and key in data:
-                page.set_data(data[key])
-
-        # ---------------- ДЕЙСТВИЯ ----------------
-    def _on_new(self):
-        if not messagebox.askyesno("Новый проект",
-                                   "Очистить все поля текущего проекта?"):
+        if not messagebox.askyesno(
+            "Новый проект", "Очистить все поля текущего проекта?"
+        ):
             return
         for key, page in self.page_instances.items():
             if hasattr(page, "clear"):
@@ -228,6 +155,11 @@ class MainWindow:
         ok, msg = project_service.save_current_project(self)
         (messagebox.showinfo if ok else messagebox.showerror)(
             "Сохранение проекта", msg)
+
+    def _on_save_as(self):
+        ok, msg = project_service.save_as_new(self)
+        (messagebox.showinfo if ok else messagebox.showerror)(
+            "Сохранить как…", msg)
 
     def _on_load(self):
         projects = project_service.get_projects_list()
@@ -255,7 +187,15 @@ class MainWindow:
             if not sel:
                 return
             proj = projects[sel[0]]
-            ok, msg = project_service.load_project(self, proj.id)
+            try:
+                ok, msg = project_service.load_project(self, proj.id)
+            except Exception as e:
+                win.destroy()
+                messagebox.showerror(
+                    "Загрузка проекта",
+                    f"Не удалось загрузить проект: {e}"
+                )
+                return
             win.destroy()
             (messagebox.showinfo if ok else messagebox.showerror)(
                 "Загрузка проекта", msg)
@@ -267,7 +207,10 @@ class MainWindow:
     def _on_pdf(self):
         results = self.context.get("sizing_results") or []
         if not results:
-            messagebox.showwarning("PDF", "Сначала выполните расчёт на странице «Результаты».")
+            messagebox.showwarning(
+                "PDF",
+                "Сначала выполните расчёт на странице «Результаты»."
+            )
             return
 
         from tkinter import filedialog
@@ -280,16 +223,12 @@ class MainWindow:
             return
 
         try:
-            project_data = self.get_page("Project").get_data()
-            fluid_data = self.get_page("Fluid").get_data()
-            extra_data = self.get_page("Extra").get_data()
-
             pdf_service.export_pdf(
                 path=path,
-                project_data=project_data,
+                project_data=self.get_page("Project").get_data(),
                 sizing_results=results,
-                fluid_data=fluid_data,
-                extra_data=extra_data,
+                fluid_data=self.get_page("Fluid").get_data(),
+                extra_data=self.get_page("Extra").get_data(),
             )
             if not pdf_service.is_cyrillic_supported():
                 messagebox.showwarning(
@@ -308,29 +247,29 @@ class MainWindow:
             messagebox.showwarning("Email", "Сначала выполните расчёт.")
             return
 
-        recipient = simpledialog.askstring("Email", "Введите адрес получателя:")
+        recipient = simpledialog.askstring(
+            "Email", "Введите адрес получателя:")
         if not recipient:
             return
 
-        # Готовим PDF во временный файл
-        tmp_dir = tempfile.gettempdir()
-        tmp_pdf = os.path.join(tmp_dir, "sizing_report.pdf")
-
+        tmp_pdf = os.path.join(tempfile.gettempdir(), "sizing_report.pdf")
         try:
             pdf_service.export_pdf(
                 path=tmp_pdf,
                 project_data=self.get_page("Project").get_data(),
                 sizing_results=results,
                 fluid_data=self.get_page("Fluid").get_data(),
+                extra_data=self.get_page("Extra").get_data(),
             )
         except Exception as e:
             messagebox.showerror("Email", f"Не удалось создать PDF: {e}")
             return
 
-        body = ("Здравствуйте!\n\n"
-                "Во вложении отчёт по подбору расходомеров.\n\n"
-                "— Приложение «Расчёт расходомеров»")
-
+        body = (
+            "Здравствуйте!\n\n"
+            "Во вложении отчёт по подбору расходомеров.\n\n"
+            "— Приложение «Расчёт расходомеров»"
+        )
         ok, msg = email_service.send_report(
             recipient=recipient,
             subject="Отчёт по подбору расходомеров",
@@ -339,19 +278,113 @@ class MainWindow:
         )
         (messagebox.showinfo if ok else messagebox.showerror)("Email", msg)
 
-        # Удаляем временный файл
         try:
             if os.path.exists(tmp_pdf):
                 os.remove(tmp_pdf)
         except OSError:
             pass
 
+    def _on_print(self):
+        results = self.context.get("sizing_results") or []
+        if not results:
+            messagebox.showwarning("Печать", "Сначала выполните расчёт.")
+            return
+        messagebox.showinfo(
+            "Печать",
+            "Для печати используйте кнопку «PDF», затем распечатайте файл."
+        )
+
+    def _on_settings(self):
+        messagebox.showinfo(
+            "Настройки",
+            "Настройки SMTP, ИИ и БД находятся в файле config.ini."
+        )
+
+    def _on_help(self):
+        import webbrowser
+        webbrowser.open(
+            "https://krohne.com/en/support/download-center/manuals"
+        )
+
+    # ---------------- УТИЛИТЫ ДЛЯ СТРАНИЦ ----------------
+    def get_page(self, key):
+        if key not in self.page_instances:
+            self.show_page(key)
+        return self.page_instances.get(key)
+
+    def collect_all_data(self) -> dict:
+        """Собирает данные всех страниц + context для сохранения."""
+        data = {}
+        for key, page in self.page_instances.items():
+            if hasattr(page, "get_data"):
+                data[key] = page.get_data()
+
+        fluid = self.context.get("fluid")
+        data["__context__"] = {
+            "principle": self.context.get("principle"),
+            "fluid": {
+                "name": fluid.name,
+                "density": fluid.density,
+                "viscosity": fluid.viscosity,
+                "sound_speed": fluid.sound_speed,
+                "conductivity": fluid.conductivity,
+                "notes": getattr(fluid, "notes", ""),
+            } if fluid else None,
+            "device_selection": sorted(
+                self.context.get("device_selection") or []
+            ),
+            "sizing_results": self.context.get("sizing_results") or [],
+            "project_id": self.context.get("project_id"),
+        }
+        return data
+
+    def apply_all_data(self, data: dict):
+        """Применяет данные ко всем страницам и восстанавливает context."""
+        # Сначала страницы, затем контекст — контекст зависит от них
+        order = ["Project", "Principle", "Fluid", "Extra", "Devices"]
+        for key in order:
+            page = self.get_page(key)
+            if page and hasattr(page, "set_data") and key in data:
+                try:
+                    page.set_data(data[key])
+                except Exception as e:
+                    # не даём одной странице сорвать загрузку остальных
+                    messagebox.showwarning(
+                        "Загрузка проекта",
+                        f"Не удалось восстановить страницу «{key}»: {e}"
+                    )
+
+        ctx = data.get("__context__", {}) or {}
+
+        self.context["principle"] = ctx.get("principle")
+        self.context["device_selection"] = set(
+            ctx.get("device_selection") or []
+        )
+        self.context["sizing_results"] = ctx.get("sizing_results") or []
+        self.context["project_id"] = ctx.get("project_id")
+
+        fluid_data = ctx.get("fluid")
+        if fluid_data:
+            from sizing_app.core.models import Fluid
+            try:
+                self.context["fluid"] = Fluid(**fluid_data)
+            except Exception:
+                self.context["fluid"] = None
+        else:
+            self.context["fluid"] = None
+
+        # Если страница «Результаты» уже создана — обновим её
+        results_page = self.page_instances.get("Results")
+        if results_page and hasattr(results_page, "refresh"):
+            try:
+                results_page.refresh()
+            except Exception:
+                pass
+
     def build_context(self) -> str:
-        """Собирает текущее состояние UI в текст для ИИ.
-        Не падает, если какие-то страницы ещё не созданы."""
+        """Текст текущего состояния UI для ИИ-помощника."""
         lines = []
 
-        # Проект
         try:
             page = self.page_instances.get("Project")
             if page is None:
@@ -364,11 +397,9 @@ class MainWindow:
         except Exception as e:
             lines.append(f"Проект: ошибка чтения ({e})")
 
-        # Принцип
         principle = self.context.get("principle")
         lines.append(f"Принцип измерения: {principle or 'не выбран'}")
 
-        # Жидкость
         fluid = self.context.get("fluid")
         if fluid:
             lines.append(
@@ -377,11 +408,12 @@ class MainWindow:
                 f"c={fluid.sound_speed} м/с, σ={fluid.conductivity} мкС/см)"
             )
 
-        # Параметры процесса
         try:
             page = self.page_instances.get("Fluid")
             if page is None:
-                lines.append("Параметры процесса: страница «Жидкость» ещё не открывалась")
+                lines.append(
+                    "Параметры процесса: страница «Жидкость» ещё не открывалась"
+                )
             else:
                 params = page.collect_process_params()
                 if params:
@@ -390,46 +422,29 @@ class MainWindow:
                         f"Q={params['flow']} м³/ч, "
                         f"T={params['temp']} °C, "
                         f"P={params['pressure']} бар, "
-                        f"труба {params['pipe_outer_mm']}×{params['pipe_wall_mm']} мм"
+                        f"труба {params['pipe_outer_mm']}×"
+                        f"{params['pipe_wall_mm']} мм"
                     )
                 else:
                     lines.append("Параметры процесса: не заполнены")
         except Exception as e:
             lines.append(f"Параметры процесса: ошибка ({e})")
 
-        # Выбранные устройства
         sel = self.context.get("device_selection") or set()
         if sel:
-            lines.append(f"Отмечено устройств ({len(sel)}): {', '.join(sorted(sel))}")
+            lines.append(
+                f"Отмечено устройств ({len(sel)}): "
+                f"{', '.join(sorted(sel))}"
+            )
         else:
             lines.append("Устройства не отмечены")
 
-        # Результаты
         results = self.context.get("sizing_results") or []
         if results:
             lines.append("Последние результаты расчёта:")
             for r in results[:10]:
-                lines.append(f"  • {r['device_model']} — {r['status']}: {r['message']}")
+                lines.append(
+                    f"  • {r['device_model']} — {r['status']}: {r['message']}"
+                )
 
         return "\n".join(lines)
-
-    def _on_print(self):
-        results = self.context.get("sizing_results") or []
-        if not results:
-            messagebox.showwarning("Печать", "Сначала выполните расчёт.")
-            return
-        # Быстрый вариант — сохранить PDF и попросить открыть в системе
-        messagebox.showinfo(
-            "Печать",
-            "Для печати используйте кнопку «PDF», затем распечатайте файл."
-        )
-
-    def _on_settings(self):
-        messagebox.showinfo(
-            "Настройки",
-            "Настройки SMTP и БД находятся в файле config.ini."
-        )
-
-    def _on_help(self):
-        import webbrowser
-        webbrowser.open("https://krohne.com/en/support/download-center/manuals")

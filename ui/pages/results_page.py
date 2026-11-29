@@ -1,6 +1,7 @@
 """Страница «Результаты» — расчёт, таблица и AI-рекомендация."""
 
 import math
+import queue
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -9,6 +10,14 @@ from sizing_app.ui import styles
 from sizing_app.ui.pages.base_page import BasePage
 from sizing_app.data.repositories import DeviceRepository
 from sizing_app.core import sizing
+
+# Импорт ИИ-сервиса сделан устойчивым: если константы SYSTEM_SIZING
+# ещё нет в ai_service.py, страница не падает, а сообщает об этом.
+try:
+    from sizing_app.services.ai_service import ai_service, SYSTEM_SIZING
+except ImportError:
+    ai_service = None
+    SYSTEM_SIZING = None
 
 
 class ResultsPage(BasePage):
@@ -158,10 +167,7 @@ class ResultsPage(BasePage):
             "pipe_wall_mm",
         )
 
-        missing = [
-            key for key in required
-            if key not in params
-        ]
+        missing = [key for key in required if key not in params]
 
         if missing:
             messagebox.showerror(
@@ -298,9 +304,7 @@ class ResultsPage(BasePage):
             )
             return
 
-        selected_models = (
-            self.main.context.get("device_selection") or set()
-        )
+        selected_models = self.main.context.get("device_selection") or set()
 
         if not selected_models:
             messagebox.showwarning(
@@ -370,16 +374,16 @@ class ResultsPage(BasePage):
         self.main.context["sizing_results"] = results
 
         n_ok = sum(
-            1 for result in results
-            if result["status"] == sizing.STATUS_LABEL[sizing.STATUS_OK]
+            1 for r in results
+            if r["status"] == sizing.STATUS_LABEL[sizing.STATUS_OK]
         )
         n_limited = sum(
-            1 for result in results
-            if result["status"] == sizing.STATUS_LABEL[sizing.STATUS_LIMITED]
+            1 for r in results
+            if r["status"] == sizing.STATUS_LABEL[sizing.STATUS_LIMITED]
         )
         n_bad = sum(
-            1 for result in results
-            if result["status"] == sizing.STATUS_LABEL[sizing.STATUS_INCOMPATIBLE]
+            1 for r in results
+            if r["status"] == sizing.STATUS_LABEL[sizing.STATUS_INCOMPATIBLE]
         )
 
         if not results:
@@ -486,7 +490,15 @@ class ResultsPage(BasePage):
 
     def _ai_recommend(self):
         """Просит ИИ проанализировать параметры и рекомендовать приборы."""
-        from sizing_app.services.ai_service import ai_service, SYSTEM_SIZING
+        if ai_service is None or SYSTEM_SIZING is None:
+            messagebox.showerror(
+                "AI-рекомендация",
+                "Модуль ИИ-помощника недоступен.\n\n"
+                "В файле sizing_app/services/ai_service.py отсутствует "
+                "константа SYSTEM_SIZING.\n"
+                "Добавьте её — и функция станет доступна.",
+            )
+            return
 
         ok, msg = ai_service.is_configured()
 
@@ -514,9 +526,9 @@ class ResultsPage(BasePage):
         results = self.main.context.get("sizing_results") or []
 
         results_text = "\n".join(
-            f"- {result['device_model']} ({result['device_type']}): "
-            f"{result['status']} — {result['message']}"
-            for result in results
+            f"- {r['device_model']} ({r['device_type']}): "
+            f"{r['status']} — {r['message']}"
+            for r in results
         ) or "Расчёт ещё не выполнялся."
 
         prompt = f"""Проанализируй условия подбора расходомера.
@@ -586,36 +598,60 @@ class ResultsPage(BasePage):
             pady=5,
         ).pack(pady=8)
 
-        def on_done(success, answer):
-            if not win.winfo_exists():
-                return
+        # ---------------------------------------------------------
+        # Фоновый запрос + безопасная доставка результата в UI.
+        # Рабочий поток только кладёт данные в очередь.
+        # Все обращения к Tkinter — из главного потока через after().
+        # ---------------------------------------------------------
+        result_queue: "queue.Queue[tuple[bool, str]]" = queue.Queue()
 
-            text.config(state="normal")
-            text.delete("1.0", "end")
-
-            if success:
-                text.insert("1.0", str(answer).strip())
-            else:
-                text.insert(
-                    "1.0",
-                    "⚠ Ошибка при обращении к ИИ:\n\n" + str(answer),
-                )
-
-            text.config(state="disabled")
-
-        def run():
+        def worker():
             try:
                 success, answer = ai_service.ask(
-                    prompt,
-                    system=SYSTEM_SIZING,
+                    prompt, system=SYSTEM_SIZING
                 )
             except Exception as exc:
                 success, answer = False, f"Исключение: {exc}"
+            result_queue.put((success, answer))
+
+        def poll():
+            # Если окно закрыто пользователем — прекращаем опрос.
+            try:
+                if not win.winfo_exists():
+                    return
+            except tk.TclError:
+                return
 
             try:
-                self.after(0, lambda: on_done(success, answer))
-            except tk.TclError:
-                # Главное окно уже закрыто.
-                pass
+                success, answer = result_queue.get_nowait()
+            except queue.Empty:
+                # Окно могло быть закрыто между проверкой и планированием.
+                try:
+                    self.after(150, poll)
+                except tk.TclError:
+                    pass
+                return
 
-        threading.Thread(target=run, daemon=True).start()
+            try:
+                text.config(state="normal")
+                text.delete("1.0", "end")
+
+                if success:
+                    text.insert("1.0", str(answer).strip())
+                else:
+                    text.insert(
+                        "1.0",
+                        "⚠ Ошибка при обращении к ИИ:\n\n"
+                        + str(answer),
+                    )
+
+                text.config(state="disabled")
+            except tk.TclError:
+                # Окно успели закрыть между проверкой и вставкой.
+                return
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            self.after(150, poll)
+        except tk.TclError:
+            pass

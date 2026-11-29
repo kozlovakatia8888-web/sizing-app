@@ -1,0 +1,6 @@
+# Runtime
+gigachat>=0.1.0
+reportlab>=4.0.0
+
+# Dev / tests (можно не устанавливать для запуска)
+pytest>=8.0
